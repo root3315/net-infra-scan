@@ -29,26 +29,28 @@ type PortInfo struct {
 }
 
 type Scanner struct {
-	Config         *Config
-	Ports          []int
+	Config          *Config
+	Ports           []int
 	Vulnerabilities map[int][]Vulnerability
-	mu             sync.Mutex
+	openPorts       map[int]bool
+	mu              sync.Mutex
 }
 
 func NewScanner(config *Config) *Scanner {
 	return &Scanner{
-		Config:        config,
+		Config:          config,
 		Vulnerabilities: make(map[int][]Vulnerability),
+		openPorts:       make(map[int]bool),
 	}
 }
 
 func (s *Scanner) LoadVulnerabilities() error {
 	commonVulns := GetCommonVulnerabilities()
-	
+
 	for port, vulns := range commonVulns {
 		s.Vulnerabilities[port] = vulns
 	}
-	
+
 	return nil
 }
 
@@ -178,6 +180,9 @@ func (s *Scanner) scanHost(host string) *ScanResult {
 		switch portInfo.State {
 		case "open":
 			result.OpenPorts = append(result.OpenPorts, portInfo)
+			s.mu.Lock()
+			s.openPorts[portInfo.Port] = true
+			s.mu.Unlock()
 			vulns := s.checkVulnerabilities(host, portInfo)
 			result.Vulnerabilities = append(result.Vulnerabilities, vulns...)
 		case "closed":
@@ -199,7 +204,7 @@ func (s *Scanner) scanPort(host string, port int) PortInfo {
 
 	address := fmt.Sprintf("%s:%d", host, port)
 	conn, err := net.DialTimeout("tcp", address, s.Config.Timeout)
-	
+
 	if err != nil {
 		if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 			portInfo.State = "filtered"
@@ -298,8 +303,11 @@ func (s *Scanner) checkVulnerabilities(host string, portInfo PortInfo) []Vulnera
 }
 
 func (s *Scanner) GetOpenPorts() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	var openPorts []int
-	for port := range s.Vulnerabilities {
+	for port := range s.openPorts {
 		openPorts = append(openPorts, port)
 	}
 	sort.Ints(openPorts)
